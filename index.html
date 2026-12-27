@@ -211,7 +211,7 @@ const save=()=>{const o={eng:eng.id};FIELDS.forEach(f=>o[f]=$(f).value);TOGS.for
 const say=t=>{$('status').textContent=t};
 
 // ---------- Audio ----------
-let ctx,send=()=>{},master,shelf,running=false;
+let ctx,send=()=>{},master,shelf,running=false,busy=false,want=false;
 async function initAudio(){
   // Play even when the iPhone is on silent, where the browser supports it
   try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}
@@ -241,15 +241,18 @@ function applySound(){
   shelf.gain.value=+$('bass').value;
   send({eng,open:$('open').value/100,pops:on('pops'),turbo:on('turbo'),flutter:on('flutter'),tlev:$('tlev').value/100,vtone:$('vtone').value/100,vlen:$('vlen').value/100});
 }
+let ready;const audio=()=>ready||(ready=initAudio().catch(e=>{ready=null;throw e}));
 let lock;async function stayAwake(){try{lock=await navigator.wakeLock.request('screen')}catch{}}
 async function setRunning(v){
-  if(v&&!ctx){try{await initAudio()}catch(e){say('Sound could not start: '+e.message);return}}
+  if(v){try{await audio()}catch(e){say('Sound could not start: '+e.message);return}}
   running=v;press('start',v);$('start').textContent=v?'Stop':'Start';
   if(v){ctx.resume();stayAwake();if(mode!=='car'&&rpm<eng.idle)rpm=eng.idle}else{lock?.release?.();lock=null;if(mode==='drive')setMode('manual')}
   applySound();
-  if(mode==='manual')say(v?'Hold Rev to accelerate':'')
+  if(mode==='manual'&&!busy&&!want)say(v?'Hold Rev to accelerate':'')
 }
 $('start').onclick=()=>setRunning(!running);
+// The Bluetooth list can pause audio on iOS: the next touch brings it back
+addEventListener('touchend',()=>{if(running&&ctx&&ctx.state!=='running')ctx.resume()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running){ctx?.resume();stayAwake()}});
 
 // ---------- Engine state ----------
@@ -324,17 +327,17 @@ $('rev').onkeydown=e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat){e.preventDe
 $('drive').onclick=async()=>{if(mode==='car'){$('drive').textContent='Disconnect the car first';setTimeout(()=>$('drive').textContent='Play a demo drive',2000);return}if(mode==='drive'){setMode('manual');say('Hold Rev to accelerate');return}if(!running)await setRunning(true);setMode('drive');say('Demo drive')};
 
 // ---------- ELM327 over Bluetooth LE. Reads only: never clears codes or writes to the car ----------
-const NUS='6e400001-b5a3-f393-e0a9-e50e24dcca9e',SERVICES=[0xfff0,0xffe0,0x18f0,0xffb0,0xae30,'e7810a71-73ae-499d-8c15-faa9aef0c3f2',NUS];
+const NUS='6e400001-b5a3-f393-e0a9-e50e24dcca9e',SERVICES=[...['fff0','ffe0','18f0','ffb0','ae30','ff00','fee7'].map(u=>`0000${u}-0000-1000-8000-00805f9b34fb`),'e7810a71-73ae-499d-8c15-faa9aef0c3f2',NUS];
 const lines=[];const log=t=>{lines.push(new Date().toTimeString().slice(0,8)+' '+t);if(lines.length>120)lines.shift();$('log').textContent=lines.join('\n')};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(lines.join('\n'));$('copy').textContent='Copied'}catch{$('copy').textContent='Select the text to copy'}setTimeout(()=>$('copy').textContent='Copy log',2000)};
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-let dev,tx,buf='',done,want=false;
+let dev,tx,ack=false,buf='',done;
 const onData=e=>{const v=e.target.value;for(let i=0;i<v.byteLength;i++){const c=v.getUint8(i);if(c)buf+=String.fromCharCode(c)}if(buf.includes('>')&&done){const r=buf.slice(0,buf.indexOf('>'));buf='';done(r)}};
 async function put(s){
   const d=new TextEncoder().encode(s);
   for(let i=0;i<d.length;i+=20){const p=d.slice(i,i+20);
-    if(tx.properties.writeWithoutResponse&&tx.writeValueWithoutResponse)await tx.writeValueWithoutResponse(p);
-    else if(tx.writeValueWithResponse)await tx.writeValueWithResponse(p);else await tx.writeValue(p)}
+    if(!ack&&tx.writeValueWithoutResponse)await tx.writeValueWithoutResponse(p);
+    else if(ack&&tx.writeValueWithResponse)await tx.writeValueWithResponse(p);else await tx.writeValue(p)}
 }
 async function cmd(s,ms=1500){
   buf='';let timer;
@@ -349,9 +352,12 @@ async function findPort(server){
     log('Service '+s.uuid.slice(0,8)+': '+ch.map(c=>c.uuid.slice(4,8)).join(', '));
     const ins=ch.filter(c=>c.properties.notify||c.properties.indicate),outs=ch.filter(c=>c.properties.write||c.properties.writeWithoutResponse);
     for(const i of ins){
-      try{await i.startNotifications()}catch{continue}
+      try{await i.startNotifications()}catch(e){log('Notify '+i.uuid.slice(4,8)+': '+e.message);continue}
       i.addEventListener('characteristicvaluechanged',onData);
-      for(const o of outs){tx=o;try{const r=await cmd('ATI',2000);if(r!=null){log('Adapter: '+r);return true}}catch{}}
+      for(const o of outs)for(const m of[false,true]){
+        if(m?!o.properties.write:!o.properties.writeWithoutResponse)continue;
+        tx=o;ack=m;try{const r=await cmd('ATI',2000);log(`Try ${o.uuid.slice(4,8)} ${m?'with':'without'} response: ${r}`);if(r!=null)return true}catch(e){log(`Try ${o.uuid.slice(4,8)}: ${e.message}`)}
+      }
       i.removeEventListener('characteristicvaluechanged',onData);try{await i.stopNotifications()}catch{}
     }
   }
@@ -370,10 +376,11 @@ async function talk(){
   say('Connecting to the adapter…');
   const server=await dev.gatt.connect();
   if(!await findPort(server))throw Error('The adapter did not answer. It may use a service this app does not know; copy the log.');
-  say('Adapter found. Waking the car…');
+  say('Adapter found. Asking the car…');
   await cmd('ATZ',4000);await wait(300);
-  for(const c of['ATE0','ATL0','ATS0','ATH0','ATAT2','ATSP0'])log(c+' '+await cmd(c));
-  const first=await cmd('0100',15000);log('0100 '+first);
+  for(const c of['ATE0','ATL0','ATS0','ATH0','ATAT2','ATSP6'])log(c+' '+await cmd(c));
+  let first=await cmd('0100',5000);log('0100 '+first);
+  if(!hex(first).includes('4100')){await cmd('ATSP0');first=await cmd('0100',15000);log('Auto 0100 '+first)}
   if(!hex(first).includes('4100'))throw Error('The adapter works, but the car did not answer. Turn the ignition on and try again.');
   let pid=$('sig').value;if(pid==='auto')pid=await has('40','49')?'49':'04';
   log('Throttle signal 01'+pid);
@@ -393,18 +400,32 @@ async function talk(){
   }
 }
 function release(){press('car',false);$('car').textContent='Connect car';if(mode==='car')setMode('manual')}
+const framed=(()=>{try{return self!==top}catch{return true}})();
+const fail=t=>{busy=false;$('log').parentElement.open=true;say(t);log(t)};
+async function choose(){
+  const tries=[{acceptAllDevices:true,optionalServices:SERVICES},{filters:[{namePrefix:'OBD'},{namePrefix:'V-LINK'},{namePrefix:'vLinker'},{namePrefix:'IOS'}],optionalServices:SERVICES}];
+  for(const [i,o] of tries.entries())try{return await navigator.bluetooth.requestDevice(o)}
+  catch(e){log('Device list: '+(e?.name||'')+' '+(e?.message||e));if(i||/NotFound|Security|NotAllowed|cancel/i.test((e?.name||'')+(e?.message||e)))throw e}
+}
 $('car').onclick=async()=>{
   if(want){want=false;try{dev?.gatt.disconnect()}catch{}release();say('Car disconnected.');return}
-  if(!navigator.bluetooth){say('This browser cannot use Bluetooth. Open the page in the Bluefy browser.');return}
-  // Unlock audio while we still have the tap
-  if(!running)setRunning(true);
-  try{dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES})}
-  catch(e){log('Picker: '+e.name+' '+e.message);say(e.name==='SecurityError'?'Bluetooth is blocked on this copy of the page. Use your own hosted copy.':'No adapter chosen.');return}
+  if(busy)return;
+  log(`Browser: ${navigator.userAgent}`);log(`Bluetooth ${navigator.bluetooth?'yes':'no'}, own page ${framed?'no':'yes'}, https ${isSecureContext?'yes':'no'}`);
+  if(!navigator.bluetooth)return fail(framed?'Bluetooth is blocked inside Claude. Open your own copy of the page in Bluefy.':'This browser cannot use Bluetooth. Open the page in Bluefy.');
+  busy=true;say('Opening the Bluetooth list…');
+  const slow=setTimeout(()=>{if(busy)fail(framed?'No Bluetooth list opened. Inside Claude it is blocked: open your own copy in Bluefy.':'No Bluetooth list opened. Allow Bluetooth for Bluefy in iPhone Settings, then reload.')},12000);
+  const picked=choose();
+  // Unlock audio with this same tap. The engine itself starts once the car answers
+  audio().catch(()=>{});
+  try{dev=await picked}
+  catch(e){clearTimeout(slow);const s=(e?.name||'')+' '+(e?.message||e);
+    return fail(/Security|policy/i.test(s)?'Bluetooth is blocked on this copy of the page. Open your own copy in Bluefy.':/NotFound|cancel/i.test(s)?'No adapter chosen. If OBDBLE is missing, disconnect and close Car Scanner first.':'Bluetooth error: '+s)}
+  clearTimeout(slow);busy=false;
   want=true;press('car',true);$('car').textContent='Disconnect';log('Chosen '+(dev.name||'unnamed'));
   let tries=0;
   while(want){
     try{await talk();if(want)throw Error('Lost contact with the adapter.')}
-    catch(e){log(e.message);if(!want)break;const lost=mode==='car';if(lost)tries=0;if(!lost||++tries>5){want=false;try{dev.gatt.disconnect()}catch{}release();say(e.message);break}say('Lost contact. Reconnecting…');await wait(1200);if(tries>1)mode='manual'}
+    catch(e){log(e.message);if(!want)break;const lost=mode==='car';if(lost)tries=0;if(!lost||++tries>5){want=false;try{dev.gatt.disconnect()}catch{}release();fail(e.message);break}say('Lost contact. Reconnecting…');await wait(1200);if(tries>1)mode='manual'}
   }
 };
 
