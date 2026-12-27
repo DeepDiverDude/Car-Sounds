@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Engine sound</title>
+<meta name="claude:search" content="Volkswagen engine sound synthesizer for the car stereo. A minimal black screen with a large rev counter and three round buttons: start, rev and connect car. A separate settings page picks the engine, such as VR6, R32, W12, Beetle or G60, and tunes the sound. Can follow live RPM from an ELM327 Bluetooth LE OBD2 adapter.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#000000">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500&display=swap">
+<style>
+/* Black in every theme, as asked: it is a night-time car screen */
+:root{color-scheme:dark;--ink:#fff;--dim:#a3a3a3;--line:#333;--red:#f0232e}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#000;color:var(--ink);font:17px/1.4 Barlow,system-ui,sans-serif;-webkit-tap-highlight-color:transparent;overflow-x:clip}
+[hidden]{display:none!important}h1,h2,p{margin:0}
+button,input,select{font:inherit;color:inherit}button{background:none;border:0;padding:0;cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style></head><body>
+
+<style>
+#main{height:100%;min-height:440px;max-width:560px;margin:auto;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;padding:max(12px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
+#main header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+#pick{text-align:left;min-height:52px}#pick b{display:block;font-size:22px;font-weight:600;line-height:1.15}#pick span{color:var(--dim);font-size:15px}
+#gear{width:52px;height:52px;display:grid;place-items:center;margin-right:-12px}
+#dial{width:100%;height:100%;display:block}
+#dial text{text-anchor:middle;fill:var(--dim);font:500 19px Barlow,sans-serif}
+#dial #drpm{fill:var(--ink);font:500 104px "Barlow Condensed","Arial Narrow",sans-serif;font-variant-numeric:tabular-nums}
+#status{text-align:center;color:var(--dim);font-size:15px;min-height:2.8em;display:grid;place-items:center;padding-inline:8px}
+.keys{display:flex;justify-content:center;align-items:center;gap:clamp(14px,6vw,30px);padding-top:10px}
+.keys button{border:2px solid #555;border-radius:50%;width:90px;height:90px;font-weight:500;font-size:16px;line-height:1.15;flex:none}
+#start{width:122px;height:122px;border-color:#fff;font-size:22px;font-weight:600}
+#start[aria-pressed=true]{background:#fff;color:#000}#car[aria-pressed=true]{border-color:#fff;background:#fff;color:#000;font-size:14px}
+#rev{touch-action:none;-webkit-touch-callout:none}#rev.on{background:var(--red);border-color:var(--red)}
+@media(orientation:landscape) and (max-height:560px){
+ #main{max-width:none;min-height:0;grid-template:auto minmax(0,1fr) auto/minmax(0,1.25fr) minmax(0,1fr);column-gap:24px}
+ #main header{grid-column:2}#dial{grid-row:1/-1;grid-column:1}#status{grid-row:3;grid-column:2}.keys{grid-row:2;grid-column:2;gap:14px;padding:0}
+ .keys button{width:76px;height:76px;font-size:14px}#start{width:104px;height:104px;font-size:20px}#car[aria-pressed=true]{font-size:13px}}
+</style>
+<main id="main">
+<header><button id="pick" aria-label="Change engine"><b id="ename"></b><span id="esub"></span></button>
+<button id="gear" aria-label="Settings"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M3 8h11M21 8h4M3 20h4M14 20h11"/><circle cx="17.5" cy="8" r="3.4"/><circle cx="10.5" cy="20" r="3.4"/></svg></button></header>
+<svg id="dial" viewBox="0 0 400 356" role="img" aria-label="Rev counter">
+<g fill="none" stroke-width="12"><path id="track" stroke="#262626"/><path id="redz" stroke="#6d1218"/><path id="lit" stroke="#fff"/></g>
+<g id="ticks"></g><text x="200" y="232" id="drpm">0</text><text x="200" y="266">rpm</text></svg>
+<p id="status" role="status"></p>
+<div class="keys"><button id="rev">Rev</button><button id="start" aria-pressed="false">Start</button><button id="car" aria-pressed="false">Connect car</button></div>
+</main>
+
+<style>
+#settings{max-width:640px;margin:auto;padding:0 max(20px,env(safe-area-inset-right)) max(40px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
+#settings header{position:sticky;top:0;z-index:1;background:#000;display:flex;justify-content:space-between;align-items:center;padding:max(10px,env(safe-area-inset-top)) 0 10px}
+h1{font-size:28px;font-weight:600}h2{font-size:20px;font-weight:600;margin:34px 0 6px}
+#done{min-height:44px;padding:0 20px;border-radius:22px;background:#fff;color:#000;font-weight:600}
+#engines button{display:grid;grid-template-columns:minmax(0,1fr) 26px;align-items:center;width:100%;min-height:60px;text-align:left;border-bottom:1px solid var(--line)}
+#engines span{color:var(--dim);font-size:15px;display:block}#engines i{width:24px;height:24px;border:2px solid #666;border-radius:50%}
+#engines [aria-checked=true] i{border:7px solid var(--red);background:#fff}#engines [aria-checked=true] b{font-weight:600}#engines b{font-weight:500}
+.row{display:grid;grid-template-columns:104px minmax(0,1fr) 54px;align-items:center;gap:12px;min-height:54px}.row output{text-align:right;color:var(--dim);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--red);background:none}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);border:2px solid #555;border-radius:12px;overflow:hidden;margin:6px 0}.seg button{min-height:48px}.seg [aria-pressed=true]{background:#fff;color:#000;font-weight:600}.seg button:focus-visible{outline-offset:-5px}
+.line{display:flex;justify-content:space-between;align-items:center;gap:16px;width:100%;min-height:56px;text-align:left}
+.line i{flex:none;width:56px;height:32px;border-radius:16px;background:#444;position:relative}.line i::after{content:"";position:absolute;left:3px;top:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:left .15s}
+.line[aria-pressed=true] i{background:var(--red)}.line[aria-pressed=true] i::after{left:27px}
+.line input,.line select{width:128px;min-height:46px;background:#1a1a1a;border:1px solid #555;border-radius:10px;padding:0 12px;flex:none}.line select{width:190px}
+.wide{width:100%;min-height:52px;border:2px solid #555;border-radius:12px;font-weight:500;margin-top:10px}
+.note{color:var(--dim);font-size:15px}details{margin-top:14px}summary{min-height:44px;padding-top:10px;cursor:pointer}
+#log{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.4 ui-monospace,monospace;color:#ccc;max-height:240px;overflow:auto;margin:0}
+</style>
+<main id="settings" hidden>
+<header><h1>Settings</h1><button id="done">Done</button></header>
+<h2 id="h_eng" style="margin-top:12px">Engine</h2><div id="engines" role="radiogroup" aria-labelledby="h_eng"></div>
+<button id="drive" class="wide" aria-pressed="false">Play a demo drive</button>
+<h2>Sound</h2>
+<div class="row"><label for="vol">Volume</label><input type="range" id="vol" min="0" max="100" value="70"><output id="o_vol"></output></div>
+<div class="row"><label for="bass">Bass</label><input type="range" id="bass" min="-10" max="12" value="3"><output id="o_bass"></output></div>
+<div class="row"><label for="open">Exhaust</label><input type="range" id="open" min="0" max="100" value="55"><output id="o_open"></output></div>
+<button id="pops" class="line" aria-pressed="true">Pops when you lift off<i></i></button>
+<h2>Turbo</h2>
+<div class="seg" id="tseg"><button data-t="off">Off</button><button data-t="dump">Dump valve</button><button data-t="flutter">Flutter</button></div>
+<div id="tset"><div class="row"><label for="tlev">Level</label><input type="range" id="tlev" min="0" max="100" value="60"><output id="o_tlev"></output></div>
+<div class="row"><label for="vtone">Valve tone</label><input type="range" id="vtone" min="0" max="100" value="40"><output id="o_vtone"></output></div>
+<div class="row"><label for="vlen">Valve length</label><input type="range" id="vlen" min="0" max="100" value="50"><output id="o_vlen"></output></div></div>
+<h2>Your car</h2><p class="note">Lets your real rev range cover the whole range of the virtual engine.</p>
+<label class="line" for="cidle">Idle rpm<input id="cidle" type="number" inputmode="numeric" min="400" max="1500" value="800"></label>
+<label class="line" for="cred">Highest rpm you use<input id="cred" type="number" inputmode="numeric" min="2000" max="12000" value="5000"></label>
+<label class="line" for="sig">Throttle signal<select id="sig"><option value="auto">Automatic</option><option value="49">Accelerator pedal</option><option value="04">Engine load</option><option value="11">Throttle valve</option></select></label>
+<details><summary>Connection log</summary><pre id="log">Nothing yet.</pre><button id="copy" class="wide">Copy log</button></details>
+<button id="reset" class="wide">Reset sound settings</button>
+<p class="note" style="margin-top:20px">Set everything up while parked. Keep the volume low enough to hear traffic and sirens.</p>
+</main>
+
+<script>
+// ---------- Sound engine. Self-contained: its source is also loaded into the AudioWorklet ----------
+function makeDSP(){
+  return class EngineDSP{
+    constructor(sr){
+      this.sr=sr;this.ph=0;this.rpm=0;this.load=0;this.gain=0;
+      this.t={rpm:0,load:0,on:false,open:.55,pops:true,turbo:false,flutter:false,tlev:.6,vtone:.4,vlen:.5,lim:false};
+      this.v=[];this.pipe=[this.mk(4096),this.mk(4096)];this.muf=this.mk(8192);
+      this.lp1=this.lp2=this.hpx=this.hpy=this.nl=this.il=0;
+      this.boost=0;this.tp=0;this.sp=0;this.f1=this.f2=0;this.eg=0;this.bt=9;this.sv=0;this.n1=this.n2=this.am=0;this.ba=0;this.bl=this.bb=0;this.armed=true;this.fp=0;this.pop=0;this.popA=0;this.popWin=0;this.prev=0;this.dl=0;
+      this.seed=1234567;
+    }
+    mk(n){return{b:new Float32Array(n),i:0,lp:0,m:n-1}}
+    rnd(){let s=this.seed;s^=s<<13;s^=s>>>17;s^=s<<5;this.seed=s;return s/2147483648}
+    set(p){
+      if(p.eng){this.e=p.eng;this.v=p.eng.fire.map((a,i)=>({a:a/720,k:p.eng.bank[i],x:9,amp:0,trim:1+p.eng.rough*Math.sin(i*2.4+1)}))}
+      Object.assign(this.t,p);
+    }
+    tap(d,len){let r=d.i-len;const f=Math.floor(r),q=r-f;return d.b[f&d.m]*(1-q)+d.b[(f+1)&d.m]*q}
+    render(L,R,n){
+      const e=this.e,t=this.t,sr=this.sr;if(!e){L.fill(0);R.fill(0);return}
+      const kR=1-Math.exp(-1/(.025*sr)),kL=1-Math.exp(-1/(.03*sr)),kG=1-Math.exp(-1/(.12*sr));
+      // Lift-off opens a short window for pops, and dumps the turbo
+      // The rev limiter also cuts the load, but the driver has not lifted: ignore it
+      if(!t.lim)this.dl+=(t.load-this.dl)*Math.min(1,n/sr/.15);
+      const rf=Math.min(1,Math.max(0,(this.rpm-e.idle)/(e.red-e.idle))),lift=!t.lim&&this.dl-t.load>.2;
+      if(lift&&rf>.3&&this.popWin<=0&&t.pops&&this.armed)this.popWin=1.1*sr;
+      // Dump valve: throttle shuts, trapped boost escapes. Rearms when the throttle opens again
+      if(lift&&this.armed){this.armed=false;if(t.turbo&&this.boost>.2){this.ba=Math.min(1,.35+this.boost*.75);this.bt=0;this.fp=0}}
+      if(t.load>.3&&this.dl-t.load<.1)this.armed=true;
+      const cut=Math.min(.75,1-Math.exp(-6.283*(350+t.open*2600+this.load*(1200+t.open*4200)+rf*1200)/sr));
+      const scr=e.scream||0,fw=6.283*Math.min(6500,(e.form||2500)*(.8+.35*rf))/sr,fr=.955,fa=2*fr*Math.cos(fw),blow=e.blower;
+      const len=e.pipe.map(m=>Math.min(4000,2*m/480*sr)),ml=Math.min(8000,2*e.muf/400*sr);
+      const loud=(.58+.42*this.load)*(.9+.25*rf)*e.lvl;
+      for(let s=0;s<n;s++){
+        this.rpm+=(t.rpm-this.rpm)*kR;this.load+=(t.load-this.load)*kL;
+        const alive=t.on&&t.rpm>150?1:0;this.gain+=(alive-this.gain)*kG;
+        const old=this.ph,inc=this.rpm/120/sr;this.ph+=inc;const wrap=this.ph>=1;if(wrap)this.ph-=1;
+        const w=this.rnd();this.nl+=(w-this.nl)*.35;
+        let b0=0,b1=0;
+        for(const c of this.v){
+          if(wrap?(c.a>=old||c.a<this.ph):(c.a>=old&&c.a<this.ph)){c.x=0;c.amp=c.trim*(1+.13*this.rnd()*(1.3-this.load))}
+          if(c.x<1){
+            const z=c.x*e.sharp*(1+.5*scr*rf),env=z*Math.exp(1-z);
+            const y=c.amp*env*(1+e.noise*(.5+this.load)*this.nl*2);
+            if(c.k)b1+=y;else b0+=y;
+            c.x+=inc*3.6+1/(.045*sr)*.25;
+          }
+        }
+        if(this.popWin>0){this.popWin--;if(this.pop<.02&&Math.abs(w)>1-9*(e.pop||1)/sr){this.popA=(.5+Math.abs(this.rnd())*1.3)*(e.pop||1);this.pop=1;if(this.rnd()>.2)this.popWin-=.12*sr}}
+        if(this.pop>.001){const y=this.popA*this.pop*(1.6*this.nl+.7*this.pop)*2.2;b0+=y;b1+=y*.7;this.pop*=1-1/(.016*sr)}
+        // Each bank runs through its own pipe: open end, so the reflection comes back inverted
+        const o=[b0,b1];
+        for(let k=0;k<2;k++){const d=this.pipe[k];d.lp+=(this.tap(d,len[k])-d.lp)*.42;const y=o[k]-.62*d.lp;d.b[d.i&d.m]=y;d.i++;o[k]=y}
+        const sum=o[0]+o[1]*e.mix;
+        const m=this.muf;m.lp+=(this.tap(m,ml)-m.lp)*.22;const my=sum+.45*m.lp;m.b[m.i&m.m]=my;m.i++;
+        // Remove DC and rumble below what the speakers can use
+        const hp=my-this.hpx+.9965*this.hpy;this.hpx=my;this.hpy=hp;
+        let y=Math.tanh(hp*e.drive*(1.7-.3*rf))*loud;
+        this.lp1+=(y-this.lp1)*cut;this.lp2+=(this.lp1-this.lp2)*cut;y=this.lp2;
+        // Scream: the hard edge of each pulse excites a metallic resonance that grows with revs
+        if(scr){const raw=Math.tanh(hp*e.drive*3);const ed=raw-this.eg;this.eg=raw;const f=ed*.5+fa*this.f1-fr*fr*this.f2;this.f2=this.f1;this.f1=f;y+=f*scr*(.03+.5*rf*rf)*(.25+.75*this.load)*loud*.5}
+        // Supercharger: rotor mesh tone, locked to crank speed
+        if(blow){this.sp+=this.rpm/60*blow.ratio*blow.lobes/sr;if(this.sp>1)this.sp-=1;const q=6.2832*this.sp;y+=(Math.sin(q)+.55*Math.sin(2*q+.6)+.25*Math.sin(3*q))*blow.lvl*(.12+.88*this.load)*(.15+.85*rf)}
+        this.il+=(w-this.il)*.12;y+=this.il*this.load*(.05+.12*rf);
+        if(t.turbo){
+          const goal=this.load*Math.min(1,rf*2.4+.1);this.boost+=(goal-this.boost)*(goal>this.boost?1/(.45*sr):1/(.3*sr));
+          // The shaft keeps spinning after lift-off: the whistle fades out, its pitch barely drops
+          this.sv+=(goal-this.sv)*(goal>this.sv?1/(.45*sr):1/(1.6*sr));
+          this.tp+=(1800+this.sv*7000)/sr;if(this.tp>1)this.tp-=1;
+          y+=(Math.sin(6.2832*this.tp)*this.sv*.07+this.nl*.07)*this.boost*this.load*t.tlev;
+          const T=(.3+.9*t.vlen)*(.6+.4*this.ba);
+          if(this.bt<T){
+            const x=this.bt,q=1-x/T,br=t.vtone;this.bt+=1/sr;
+            // Air escaping: opens over some 30 ms, then flows out as the pressure falls. No sweep, no hard edge
+            const open=1-Math.exp(-x/.028);let a=open*open*q*Math.sqrt(q);
+            this.am+=(w-this.am)*.0016;a*=1+7*this.am;
+            if(t.flutter){this.fp+=(11+9*q)/sr;if(this.fp>1)this.fp-=1;const s=Math.sin(3.1416*Math.sqrt(this.fp));a*=s*s*1.7}
+            const k=1-Math.exp(-6.283*(1500+br*5000)*(.75+.25*q)/sr);this.n1+=(w-this.n1)*k;this.n2+=(this.n1-this.n2)*k;
+            const f=2*Math.sin(3.1416*(500+br*1100)*(.8+.2*q)/sr);this.bl+=f*this.bb;this.bb+=f*(w-this.bl-1.3*this.bb);
+            y+=(this.n2*(.62-.3*br)+this.bb*.75)*a*this.ba*t.tlev*1.9;
+          }
+        }
+        y*=this.gain;const side=(o[0]-o[1])*.035*loud*this.gain*(e.mix?1:0);
+        L[s]=y+side;R[s]=y-side;
+      }
+    }
+  }
+}
+// fire: crank degrees in a 720 degree cycle. bank: which exhaust pipe each firing uses.
+const even=n=>Array.from({length:n},(_,i)=>i*720/n),alt=n=>Array.from({length:n},(_,i)=>i%2),one=n=>Array(n).fill(0);
+// Firing pattern, rev range and induction follow the real engine; tone is tuned
+const ENGINES=[
+ // Beetle fires 1-4-3-2: two on one side, then two on the other
+ {id:'typ1',name:'Beetle',sub:'1.6 air-cooled flat four',idle:850,red:4600,fire:even(4),bank:[0,1,1,0],pipe:[.75,1.05],muf:1.1,mix:.9,sharp:8,noise:.95,rough:.2,drive:1.4,lvl:0.439,scream:.5,form:1750,pop:1.3,popOn:1},
+ {id:'g60',name:'Golf G60',sub:'1.8 with G-Lader supercharger',idle:850,red:6300,fire:even(4),bank:one(4),pipe:[1.3,1.3],muf:2,mix:0,sharp:9,noise:.6,rough:.1,drive:1.35,lvl:0.458,scream:.15,form:1300,blower:{ratio:1.65,lobes:6,lvl:.06},pop:.8,popOn:0},
+ // V5 fires 1-2-4-5-3 across two rows of three and two cylinders
+ {id:'vr5',name:'Golf V5',sub:'2.3 VR5, Mk4',idle:750,red:6600,fire:even(5),bank:[0,1,1,0,0],pipe:[1.15,1.55],muf:2.1,mix:.9,sharp:9,noise:.6,rough:.13,drive:1.35,lvl:0.438,scream:.3,form:1250,pop:.7,popOn:0},
+ // VR6 fires 1-5-3-6-2-4: three from the front row, then three from the rear row, through runners of unequal length
+ {id:'vr28',name:'Golf VR6',sub:'2.8 VR6, Mk3',idle:750,red:6600,fire:even(6),bank:[0,0,0,1,1,1],pipe:[1.2,1.75],muf:2.3,mix:.85,sharp:8,noise:.65,rough:.14,drive:1.3,lvl:0.46,scream:.2,form:1100,pop:.6,popOn:0},
+ {id:'r32',name:'Golf R32',sub:'3.2 VR6, Mk4 and Mk5',idle:750,red:7000,fire:even(6),bank:[0,0,0,1,1,1],pipe:[1.05,1.5],muf:1.9,mix:.9,sharp:10,noise:.6,rough:.12,drive:1.4,lvl:0.422,scream:.45,form:1350,pop:1.1,popOn:1},
+ {id:'w8',name:'Passat W8',sub:'4.0 W8',idle:700,red:6500,fire:even(8),bank:[0,1,0,1,1,0,1,0],pipe:[1.2,1.3],muf:2.2,mix:.9,sharp:7,noise:.3,rough:.06,drive:.9,lvl:0.676,scream:.1,form:1300,pop:.5,popOn:0},
+ {id:'w12',name:'Phaeton / Touareg W12',sub:'6.0 W12',idle:650,red:6300,fire:even(12),bank:alt(12),pipe:[1.4,1.55],muf:2.4,mix:.9,sharp:7,noise:.25,rough:.05,drive:.95,lvl:0.538,scream:.08,form:1500,pop:.5,popOn:0},
+ {id:'ea888',name:'Golf R / GTI Clubsport',sub:'2.0 TSI, turbo',idle:800,red:6800,fire:even(4),bank:one(4),pipe:[1.35,1.35],muf:2.1,mix:0,sharp:9,noise:.6,rough:.08,drive:1.3,lvl:0.475,scream:.12,form:1200,pop:1.9,popOn:1,turboOn:1},
+ {id:'w16',name:'Bugatti Veyron / Chiron',sub:'8.0 W16, four turbos',idle:750,red:6700,fire:even(16),bank:[0,1,1,0,0,1,1,0,1,0,0,1,1,0,0,1],pipe:[1.3,1.4],muf:2,mix:.9,sharp:10,noise:.6,rough:.12,drive:1,lvl:0.487,scream:.12,form:1000,pop:.8,popOn:0,turboOn:1}
+];
+</script>
+<script>
+{
+const $=i=>document.getElementById(i),clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+// ---------- Settings ----------
+const KEY='engine-sound-v1',FIELDS=['vol','open','bass','tlev','vtone','vlen','cidle','cred','sig'],TOGS=['pops','turbo','flutter'];
+const DEF=Object.fromEntries(FIELDS.map(f=>[f,$(f).value]));
+let saved={};try{saved=JSON.parse(localStorage.getItem(KEY))||{}}catch{}
+for(const f of FIELDS)if(saved[f]!=null)$(f).value=saved[f];
+const T={turbo:!!saved.turbo,flutter:!!saved.flutter};if(saved.pops!=null)$('pops').setAttribute('aria-pressed',saved.pops);
+let eng=ENGINES.find(e=>e.id===saved.eng)||ENGINES.find(e=>e.id==='r32');
+const on=i=>i in T?T[i]:$(i).getAttribute('aria-pressed')==='true',press=(i,v)=>{if(i in T){T[i]=!!v;drawTurbo()}else $(i).setAttribute('aria-pressed',!!v)};
+function drawTurbo(){const t=!T.turbo?'off':T.flutter?'flutter':'dump';for(const b of $('tseg').children)b.setAttribute('aria-pressed',b.dataset.t===t);$('tset').hidden=!T.turbo}
+const save=()=>{const o={eng:eng.id};FIELDS.forEach(f=>o[f]=$(f).value);TOGS.forEach(f=>o[f]=on(f));try{localStorage.setItem(KEY,JSON.stringify(o))}catch{}};
+const say=t=>{$('status').textContent=t};
+
+// ---------- Audio ----------
+let ctx,send=()=>{},master,shelf,running=false;
+async function initAudio(){
+  // Play even when the iPhone is on silent, where the browser supports it
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}
+  ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+  const wake=ctx.resume();
+  shelf=ctx.createBiquadFilter();shelf.type='lowshelf';shelf.frequency.value=110;
+  const comp=ctx.createDynamicsCompressor();comp.threshold.value=-10;comp.ratio.value=6;comp.attack.value=.004;comp.release.value=.12;
+  master=ctx.createGain();master.gain.value=0;shelf.connect(comp).connect(master).connect(ctx.destination);
+  let node;
+  try{
+    const src=`const E=(${makeDSP})();registerProcessor('engine',class extends AudioWorkletProcessor{constructor(){super();this.d=new E(sampleRate);this.port.onmessage=m=>this.d.set(m.data)}process(i,o){const c=o[0];this.d.render(c[0],c[1],c[0].length);return true}})`;
+    const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
+    await ctx.audioWorklet.addModule(url);
+    node=new AudioWorkletNode(ctx,'engine',{numberOfInputs:0,outputChannelCount:[2]});
+    send=p=>node.port.postMessage(p);
+  }catch(err){
+    // Older browsers, or a page that blocks worklets
+    const d=new (makeDSP())(ctx.sampleRate);node=ctx.createScriptProcessor(1024,0,2);
+    node.onaudioprocess=a=>d.render(a.outputBuffer.getChannelData(0),a.outputBuffer.getChannelData(1),1024);
+    send=p=>d.set(p);window._keep=node;
+  }
+  node.connect(shelf);await wake;
+}
+function applySound(){
+  if(!ctx)return;
+  master.gain.setTargetAtTime((running?1:0)*(($('vol').value/100)**2)*1.5,ctx.currentTime,.05);
+  shelf.gain.value=+$('bass').value;
+  send({eng,open:$('open').value/100,pops:on('pops'),turbo:on('turbo'),flutter:on('flutter'),tlev:$('tlev').value/100,vtone:$('vtone').value/100,vlen:$('vlen').value/100});
+}
+let lock;async function stayAwake(){try{lock=await navigator.wakeLock.request('screen')}catch{}}
+async function setRunning(v){
+  if(v&&!ctx){try{await initAudio()}catch(e){say('Sound could not start: '+e.message);return}}
+  running=v;press('start',v);$('start').textContent=v?'Stop':'Start';
+  if(v){ctx.resume();stayAwake();if(mode!=='car'&&rpm<eng.idle)rpm=eng.idle}else{lock?.release?.();lock=null;if(mode==='drive')setMode('manual')}
+  applySound();
+  if(mode==='manual')say(v?'Hold Rev to accelerate':'')
+}
+$('start').onclick=()=>setRunning(!running);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running){ctx?.resume();stayAwake()}});
+
+// ---------- Engine state ----------
+let mode='manual',rpm=0,revving=false,limit=0;
+const sim={gear:0,phase:'pull',t:0};
+function setMode(m){mode=m;press('drive',m==='drive');sim.gear=0;sim.phase='pull';sim.t=0;$('drive').textContent=m==='drive'?'Stop demo drive':'Play a demo drive'}
+const toward=(target,rate,dt)=>{rpm+=(target-rpm)*(1-Math.exp(-rate*dt))};
+function stepManual(dt){
+  if(limit>0){limit-=dt;toward(eng.idle,1.5,dt);return 0}
+  if(revving){toward(eng.red*1.25,2.1,dt);if(rpm>=eng.red){rpm=eng.red;limit=.07}return 1}
+  toward(eng.idle,1.7,dt);return 0;
+}
+function stepDrive(dt){
+  sim.t+=dt;const RATE=[.62,.36,.23,.15],span=eng.red-eng.idle;
+  if(sim.phase==='pull'){rpm+=span*RATE[sim.gear]*dt;if(rpm>eng.red*.95){sim.phase=sim.gear<3?'shift':'lift';sim.t=0}return 1}
+  if(sim.phase==='shift'){toward(eng.red*(.6+.05*sim.gear),7,dt);if(sim.t>.28){sim.gear++;sim.phase='pull'}return 0}
+  if(sim.phase==='lift'){rpm-=span*.16*dt;if(rpm<eng.idle+span*.4){sim.t=0;sim.phase=sim.gear>1?'blip':'coast'}return 0}
+  if(sim.phase==='blip'){toward(eng.red*.72,9,dt);if(sim.t>.25){sim.gear--;sim.phase='lift'}return .6}
+  toward(eng.idle,1.1,dt);if(sim.t>4){sim.gear=0;sim.phase='pull'}return 0;
+}
+// Car samples arrive a few times per second: glide between them, leaning slightly ahead
+const live={rpm:0,vel:0,at:0,gap:.25,load:0,lo:100,hi:55,smooth:0,n:0};
+function gotRpm(v){
+  const now=performance.now()/1000,dt=now-live.at;
+  if(live.at&&dt<2){live.gap+=(dt-live.gap)*.2;live.vel=(v-live.rpm)/Math.max(dt,.03)}else live.vel=0;
+  live.rpm=v;live.at=now;live.n++;
+}
+function gotLoad(v){live.lo=Math.min(live.lo,v);live.hi=Math.max(live.hi,v);live.load=clamp((v-live.lo-2)/(live.hi-live.lo-2||1),0,1)}
+function stepCar(dt){
+  const age=performance.now()/1000-live.at;
+  if(!live.at||age>2.5){toward(0,2,dt);live.smooth=rpm;return 0}
+  const goal=live.rpm+live.vel*Math.min(age,live.gap)*.6,tau=clamp(live.gap*.45,.04,.3);
+  live.smooth+=(goal-live.smooth)*(1-Math.exp(-dt/tau));
+  const ci=clamp(+$('cidle').value||800,300,2000),cr=Math.max(ci+500,+$('cred').value||5000),c=Math.max(0,live.smooth);
+  rpm=c<ci?eng.idle*c/ci:Math.min(eng.red*1.03,eng.idle+(c-ci)/(cr-ci)*(eng.red-eng.idle));
+  // Rising revs mean throttle even when the load signal lags behind
+  return clamp(Math.max(live.load,live.vel/(cr-ci)*1.2),0,1);
+}
+
+// ---------- Rev counter: one 260 degree arc, lit up to the current rpm ----------
+const R=176,LEN=R*Math.PI*260/180;let top_=8000;
+const pt=(f,r)=>{const a=(-130+260*f)*Math.PI/180;return(200+r*Math.sin(a)).toFixed(1)+' '+(200-r*Math.cos(a)).toFixed(1)};
+const arc=(f,g)=>`M${pt(f,R)}A${R} ${R} 0 ${(g-f)*260>180?1:0} 1 ${pt(g,R)}`;
+function drawDial(){
+  top_=Math.ceil(eng.red/1000+.3)*1000;const n=top_/1000;let h='';
+  for(let i=0;i<=n;i++){const [x,y]=pt(i/n,146).split(' ');h+=`<text x="${x}" y="${+y+7}">${i}</text>`}
+  $('ticks').innerHTML=h;$('track').setAttribute('d',arc(0,1));$('lit').setAttribute('d',arc(0,1));$('redz').setAttribute('d',arc(eng.red/top_,1));
+  $('ename').textContent=eng.name;$('esub').textContent=eng.sub;
+}
+function drawEngines(){$('engines').innerHTML=ENGINES.map(e=>`<button role="radio" data-e="${e.id}" aria-checked="${e===eng}"><span style="color:inherit;font-size:inherit"><b>${e.name}</b><span>${e.sub}</span></span><i></i></button>`).join('')}
+$('engines').onclick=ev=>{const b=ev.target.closest('[data-e]');if(!b)return;const f=clamp((rpm-eng.idle)/(eng.red-eng.idle),0,1);eng=ENGINES.find(e=>e.id===b.dataset.e);press('pops',eng.popOn);press('turbo',eng.turboOn);if(rpm>0)rpm=eng.idle+f*(eng.red-eng.idle);drawEngines();drawDial();applySound();save();document.querySelector(`[data-e=${eng.id}]`).focus()};
+
+// ---------- Pages ----------
+const show=s=>{$('settings').hidden=!s;$('main').hidden=s;scrollTo(0,0);$(s?'done':'gear').focus({preventScroll:true})};
+$('gear').onclick=$('pick').onclick=()=>show(true);$('done').onclick=()=>show(false);
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('settings').hidden)show(false)});
+
+// ---------- Controls ----------
+const labels=()=>{for(const f of['vol','open','tlev','vtone','vlen'])$('o_'+f).textContent=$(f).value+'%';$('o_bass').textContent=($('bass').value>0?'+':'')+$('bass').value+' dB'};
+for(const f of FIELDS)$(f).addEventListener('input',()=>{labels();applySound();save()});
+$('pops').onclick=()=>{press('pops',!on('pops'));applySound();save()};
+$('tseg').onclick=e=>{const t=e.target.dataset.t;if(!t)return;T.flutter=t==='flutter';press('turbo',t!=='off');applySound();save()};
+$('reset').onclick=()=>{for(const f of['vol','open','bass','tlev','vtone','vlen'])$(f).value=DEF[f];T.flutter=false;press('pops',eng.popOn);press('turbo',eng.turboOn);labels();applySound();save();$('reset').textContent='Sound settings reset';setTimeout(()=>$('reset').textContent='Reset sound settings',1800)};
+const rev=async v=>{if(mode==='car'){if(v)say('The car controls the revs now');return}
+  if(v){if(mode==='drive')setMode('manual');revving=true;$('rev').classList.add('on');if(!running)await setRunning(true)}else{revving=false;$('rev').classList.remove('on')}};
+$('rev').onpointerdown=e=>{e.preventDefault();rev(true)};
+// iOS only unlocks audio on release of a touch
+$('rev').addEventListener('touchend',()=>{if(ctx&&ctx.state!=='running')ctx.resume()});
+for(const n of['pointerup','pointercancel','blur'])window.addEventListener(n,()=>rev(false));
+$('rev').oncontextmenu=e=>e.preventDefault();
+$('rev').onkeydown=e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat){e.preventDefault();rev(true)}};$('rev').onkeyup=()=>rev(false);
+$('drive').onclick=async()=>{if(mode==='car'){$('drive').textContent='Disconnect the car first';setTimeout(()=>$('drive').textContent='Play a demo drive',2000);return}if(mode==='drive'){setMode('manual');say('Hold Rev to accelerate');return}if(!running)await setRunning(true);setMode('drive');say('Demo drive')};
+
+// ---------- ELM327 over Bluetooth LE. Reads only: never clears codes or writes to the car ----------
+const NUS='6e400001-b5a3-f393-e0a9-e50e24dcca9e',SERVICES=[0xfff0,0xffe0,0x18f0,0xffb0,0xae30,'e7810a71-73ae-499d-8c15-faa9aef0c3f2',NUS];
+const lines=[];const log=t=>{lines.push(new Date().toTimeString().slice(0,8)+' '+t);if(lines.length>120)lines.shift();$('log').textContent=lines.join('\n')};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(lines.join('\n'));$('copy').textContent='Copied'}catch{$('copy').textContent='Select the text to copy'}setTimeout(()=>$('copy').textContent='Copy log',2000)};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+let dev,tx,buf='',done,want=false;
+const onData=e=>{const v=e.target.value;for(let i=0;i<v.byteLength;i++){const c=v.getUint8(i);if(c)buf+=String.fromCharCode(c)}if(buf.includes('>')&&done){const r=buf.slice(0,buf.indexOf('>'));buf='';done(r)}};
+async function put(s){
+  const d=new TextEncoder().encode(s);
+  for(let i=0;i<d.length;i+=20){const p=d.slice(i,i+20);
+    if(tx.properties.writeWithoutResponse&&tx.writeValueWithoutResponse)await tx.writeValueWithoutResponse(p);
+    else if(tx.writeValueWithResponse)await tx.writeValueWithResponse(p);else await tx.writeValue(p)}
+}
+async function cmd(s,ms=1500){
+  buf='';let timer;
+  const reply=new Promise(r=>{done=r;timer=setTimeout(()=>r(null),ms)});
+  try{await put(s+'\r');const r=await reply;return r==null?null:r.replace(/[\r\n]+/g,' ').trim()}finally{clearTimeout(timer);done=null}
+}
+async function findPort(server){
+  let sv=[];try{sv=await server.getPrimaryServices()}catch{}
+  if(!sv.length)for(const u of SERVICES)try{sv.push(await server.getPrimaryService(u))}catch{}
+  for(const s of sv){
+    let ch=[];try{ch=await s.getCharacteristics()}catch{continue}
+    log('Service '+s.uuid.slice(0,8)+': '+ch.map(c=>c.uuid.slice(4,8)).join(', '));
+    const ins=ch.filter(c=>c.properties.notify||c.properties.indicate),outs=ch.filter(c=>c.properties.write||c.properties.writeWithoutResponse);
+    for(const i of ins){
+      try{await i.startNotifications()}catch{continue}
+      i.addEventListener('characteristicvaluechanged',onData);
+      for(const o of outs){tx=o;try{const r=await cmd('ATI',2000);if(r!=null){log('Adapter: '+r);return true}}catch{}}
+      i.removeEventListener('characteristicvaluechanged',onData);try{await i.stopNotifications()}catch{}
+    }
+  }
+  return false;
+}
+const hex=r=>(r||'').replace(/[^0-9A-F]/gi,'').toUpperCase();
+function readRpm(r,pid){
+  const h=hex(r),i=h.indexOf('410C');if(i<0||h.length<i+8)return false;
+  gotRpm(parseInt(h.substr(i+4,4),16)/4);
+  if(pid&&h.substr(i+8,2)===pid&&h.length>=i+12)gotLoad(parseInt(h.substr(i+10,2),16)/2.55);
+  return true;
+}
+function readLoad(r,pid){const h=hex(r),i=h.indexOf('41'+pid);if(i<0||h.length<i+6)return false;gotLoad(parseInt(h.substr(i+4,2),16)/2.55);return true}
+async function has(block,pid){const h=hex(await cmd('01'+block,3000)),i=h.indexOf('41'+block);if(i<0)return false;const bits=parseInt(h.substr(i+4,8),16),k=parseInt(pid,16)-parseInt(block,16);return !!((bits>>>(32-k))&1)}
+async function talk(){
+  say('Connecting to the adapter…');
+  const server=await dev.gatt.connect();
+  if(!await findPort(server))throw Error('The adapter did not answer. It may use a service this app does not know; copy the log.');
+  say('Adapter found. Waking the car…');
+  await cmd('ATZ',4000);await wait(300);
+  for(const c of['ATE0','ATL0','ATS0','ATH0','ATAT2','ATSP0'])log(c+' '+await cmd(c));
+  const first=await cmd('0100',15000);log('0100 '+first);
+  if(!hex(first).includes('4100'))throw Error('The adapter works, but the car did not answer. Turn the ignition on and try again.');
+  let pid=$('sig').value;if(pid==='auto')pid=await has('40','49')?'49':'04';
+  log('Throttle signal 01'+pid);
+  Object.assign(live,{at:0,vel:0,gap:.25,lo:100,hi:55,n:0});
+  // Fastest first: both values in one request, and stop waiting after the first reply
+  let q=null;
+  for(const c of['010C'+pid+'1','010C'+pid]){const r=await cmd(c);log(c+' '+r);const h=hex(r),i=h.indexOf('410C');if(i>=0&&h.substr(i+8,2)===pid){q=c;break}}
+  let single='010C1';if(!q){const r=await cmd(single);log(single+' '+r);if(!hex(r).includes('410C'))single='010C'}
+  log(q?'Combined request':'Separate requests');
+  setMode('car');live.smooth=0;if(!running)await setRunning(true);
+  let k=0,miss=0,t0=performance.now(),n0=live.n;
+  while(want&&dev.gatt.connected){
+    const ok=q?readRpm(await cmd(q),pid):readRpm(await cmd(single));
+    if(!q&&++k%3===0)readLoad(await cmd('01'+pid),pid);
+    miss=ok?0:miss+1;if(miss){await wait(60);if(miss===15)log('No RPM in the last 15 replies')}
+    const t=performance.now();if(t-t0>1000){const hz=(live.n-n0)/(t-t0)*1000;say(miss>8?'Connected, but no RPM. Is the engine running?':`Car at ${Math.round(live.rpm)} rpm, ${hz.toFixed(1)} readings per second`);t0=t;n0=live.n}
+  }
+}
+function release(){press('car',false);$('car').textContent='Connect car';if(mode==='car')setMode('manual')}
+$('car').onclick=async()=>{
+  if(want){want=false;try{dev?.gatt.disconnect()}catch{}release();say('Car disconnected.');return}
+  if(!navigator.bluetooth){say('This browser cannot use Bluetooth. Open the page in the Bluefy browser.');return}
+  // Unlock audio while we still have the tap
+  if(!running)setRunning(true);
+  try{dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES})}
+  catch(e){log('Picker: '+e.name+' '+e.message);say(e.name==='SecurityError'?'Bluetooth is blocked on this copy of the page. Use your own hosted copy.':'No adapter chosen.');return}
+  want=true;press('car',true);$('car').textContent='Disconnect';log('Chosen '+(dev.name||'unnamed'));
+  let tries=0;
+  while(want){
+    try{await talk();if(want)throw Error('Lost contact with the adapter.')}
+    catch(e){log(e.message);if(!want)break;const lost=mode==='car';if(lost)tries=0;if(!lost||++tries>5){want=false;try{dev.gatt.disconnect()}catch{}release();say(e.message);break}say('Lost contact. Reconnecting…');await wait(1200);if(tries>1)mode='manual'}
+  }
+};
+
+// ---------- Main loop. A timer, not animation frames, so sound keeps following the car ----------
+let last=performance.now();
+setInterval(()=>{
+  const now=performance.now(),dt=Math.min(.1,(now-last)/1000);last=now;let load=0;
+  if(running||mode==='car')load=mode==='car'?stepCar(dt):mode==='drive'?stepDrive(dt):stepManual(dt);else toward(0,3,dt);
+  if(ctx)send({rpm,load,on:running,lim:mode==='manual'&&revving&&limit>0});
+  const f=clamp(rpm/top_,0,1),lit=$('lit');lit.style.strokeDasharray=(f*LEN).toFixed(1)+' 2000';lit.style.visibility=f>.002?'':'hidden';lit.setAttribute('stroke',rpm>eng.red*.95?'#f0232e':'#fff');
+  $('drpm').textContent=Math.round(rpm/10)*10;
+},16);
+drawEngines();drawDial();drawTurbo();labels();
+}
+</script></body></html>
