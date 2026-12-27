@@ -167,7 +167,7 @@ function makeDSP(){
       const kb=1-Math.exp(-6.283*(260+t.ctone*260)/sr),kc2=1-Math.exp(-6.283*fc*3/sr);
       for(let s=0;s<n;s++){
         this.rpm+=(t.rpm-this.rpm)*kR;this.load+=(t.load-this.load)*kL;
-        const alive=t.on&&t.rpm>150?1:0;this.gain+=(alive-this.gain)*kG;
+        const alive=t.on&&t.rpm>90?1:0;this.gain+=(alive-this.gain)*kG;
         const old=this.ph,inc=this.rpm*hunt/120/sr;this.ph+=inc;const wrap=this.ph>=1;if(wrap){this.ph-=1;this.ct=1+lope*this.rnd()*(.16+.22*li)}this.cy+=(this.ct-this.cy)*.004;
         const w=this.rnd();this.nl+=(w-this.nl)*.35;
         let b0=0,b1=0;
@@ -305,7 +305,8 @@ async function initAudio(){
 }
 function applySound(){
   if(!ctx)return;
-  master.gain.setTargetAtTime((running?1:0)*(($('vol').value/100)**2)*1.5,ctx.currentTime,.05);
+  // After Stop, leave the volume up while the engine runs down
+  const g=master.gain,now=ctx.currentTime;g.cancelScheduledValues(now);g.setTargetAtTime($('vol').value**2/1e4*1.5,now,.05);if(!running)g.setTargetAtTime(0,now+1.1,.05);
   valve.gain.setTargetAtTime(Math.min(.9,($('vol').value/100)**2*1.5),ctx.currentTime,.02);
   shelf.gain.value=+$('bass').value;
   send({eng,open:$('open').value/100,pops:on('pops'),turbo:on('turbo'),flutter:on('flutter'),tlev:$('tlev').value/100,vtone:$('vtone').value/100,vlen:$('vlen').value/100,whis:$('whis').value/100,cabin:T.cabin,big:T.big,ctone:$('ctone').value/100,growl:$('growl').value/100});
@@ -328,6 +329,8 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running){
 let mode='manual',rpm=0,revving=false,limit=0;
 const sim={gear:0,phase:'pull',t:0};
 function setMode(m){mode=m;press('drive',m==='drive');sim.gear=0;sim.phase='pull';sim.t=0;$('drive').textContent=m==='drive'?'Stop demo drive':'Play a demo drive'}
+// Ignition off: the engine runs down and stops with a small shudder
+const die=dt=>{rpm=Math.max(0,rpm-rpm*1.6*dt-eng.idle*.75*dt)};
 const toward=(target,rate,dt)=>{rpm+=(target-rpm)*(1-Math.exp(-rate*dt))};
 function stepManual(dt){
   if(limit>0){limit-=dt;toward(eng.idle,1.5,dt);return 0}
@@ -343,11 +346,11 @@ function stepDrive(dt){
   toward(eng.idle,1.1,dt);if(sim.t>4){sim.gear=0;sim.phase='pull'}return 0;
 }
 // Car samples arrive a few times per second: glide between them, leaning slightly ahead
-const live={rpm:0,vel:0,at:0,gap:.25,load:0,lo:100,hi:55,smooth:0,n:0};
+const live={rpm:0,vel:0,at:0,gap:.25,load:0,lo:100,hi:55,smooth:0,n:0,miss:0,off:false};
 function gotRpm(v,now=performance.now()/1000){
   const dt=now-live.at;
   if(live.at&&dt<2){live.gap+=(dt-live.gap)*.2;live.vel+=((v-live.rpm)/Math.max(dt,.03)-live.vel)*.75}else live.vel=0;
-  live.rpm=v;live.at=now;live.n++;
+  live.rpm=v;live.at=now;live.n++;live.miss=0;
 }
 // Where the engine is heading: the reading is already old when it arrives, and the speakers add more delay
 function follow(dt,now,resp,out){
@@ -357,8 +360,9 @@ function follow(dt,now,resp,out){
 }
 function gotLoad(v){live.lo=Math.min(live.lo,v);live.hi=Math.max(live.hi,v);live.load=clamp((v-live.lo-2)/(live.hi-live.lo-2||1),0,1)}
 function stepCar(dt){
-  const age=performance.now()/1000-live.at;
-  if(!live.at||age>2.5){toward(0,2,dt);live.smooth=rpm;return 0}
+  const age=performance.now()/1000-live.at,off=!live.at||age>2||live.miss>=4||live.rpm<250;
+  if(off!==live.off){live.off=off;if(live.at){log(off?`Engine off (${live.rpm<250?'0 rpm':live.miss>=4?'no reply to rpm':'no contact'})`:'Engine on');say(off?'Engine off. Waiting for the car…':'Engine on')}if(!off){live.smooth=0;live.vel=0}}
+  if(off){die(dt);return 0}
   follow(dt,performance.now()/1000,$('resp').value/100,ctx?.outputLatency||0);
   const ci=clamp(+$('cidle').value||800,300,2000),cr=Math.max(ci+500,+$('cred').value||5000),c=Math.max(0,live.smooth);
   rpm=c<ci?eng.idle*c/ci:Math.min(eng.red*1.03,eng.idle+(c-ci)/(cr-ci)*(eng.red-eng.idle));
@@ -490,17 +494,18 @@ async function talk(){
   setMode('car');live.smooth=live.rpm;if(!running)await setRunning(true);say('Connected. Finding the fastest way to read…');
   let sig=$('sig').value;await tune();
   log(`Audio delay: ${ctx?.outputLatency!=null?Math.round((ctx.outputLatency+ctx.baseLatency)*1000)+' ms reported':'not reported'}`);
-  let k=0,miss=0,t0=performance.now(),n0=live.n;
+  let offAt=0,k=0,miss=0,t0=performance.now(),n0=live.n;
   while(want&&dev.gatt.connected){
     if($('sig').value!==sig){sig=$('sig').value;await tune()}
     last=await cmd(q||single);const ok=readRpm(last,q&&pid);
     if(!q&&++k%4===0)readLoad(await cmd('01'+pid),pid);
-    miss=ok?0:miss+1;if(miss){await wait(60);if(miss===4)for(const c of['ATAT2','ATST32'])await cmd(c);if(miss>=12&&want){miss=9;await recover();if(want)await wait(800)}}
-    const t=performance.now();if(t-t0>1000){const hz=(live.n-n0)/(t-t0)*1000;say(miss>8?'Connected, but no RPM. Is the engine running?':`Car at ${Math.round(live.rpm)} rpm, ${hz.toFixed(1)} readings per second`);t0=t;n0=live.n}
+    miss=ok?0:miss+1;live.miss=miss;if(miss){await wait(60);if(miss===4)for(const c of['ATAT2','ATST32'])await cmd(c);if(miss>=12&&want){miss=9;await recover();if(want)await wait(800)}}
+    if(live.off){offAt=offAt||performance.now();if(performance.now()-offAt>180000){want=false;try{dev.gatt.disconnect()}catch{}release();log('Car off for 3 minutes, disconnected');say('Car is off. Press Connect car next time.');return}}else offAt=0;
+    const t=performance.now();if(t-t0>1000){const hz=(live.n-n0)/(t-t0)*1000;say(live.off?'Engine off. Waiting for the car…':`Car at ${Math.round(live.rpm)} rpm, ${hz.toFixed(1)} readings per second`);t0=t;n0=live.n}
     $('thrnow').textContent=`Throttle signal now ${Math.round(live.load*100)}%`;
   }
 }
-function release(){$('thrnow').textContent='';press('car',false);$('car').textContent='Connect car';if(mode==='car')setMode('manual')}
+function release(){$('thrnow').textContent='';press('car',false);$('car').textContent='Connect car';if(mode==='car'){setMode('manual');if(running)setRunning(false)}}
 const framed=(()=>{try{return self!==top}catch{return true}})();
 const fail=t=>{busy=false;$('log').parentElement.open=true;say(t);log(t)};
 async function choose(){
@@ -523,10 +528,9 @@ $('car').onclick=async()=>{
     return fail(/Security|policy/i.test(s)?'Bluetooth is blocked on this copy of the page. Open your own copy in Bluefy.':/NotFound|cancel/i.test(s)?'No adapter chosen. If OBDBLE is missing, disconnect and close Car Scanner first.':'Bluetooth error: '+s)}
   clearTimeout(slow);busy=false;
   want=true;press('car',true);$('car').textContent='Disconnect';log('Chosen '+(dev.name||'unnamed'));
-  let tries=0;
   while(want){
     try{await talk();if(want)throw Error('Lost contact with the adapter.')}
-    catch(e){log(e.message);if(!want)break;const lost=mode==='car';if(lost)tries=0;if(!lost||++tries>5){want=false;try{dev.gatt.disconnect()}catch{}release();fail(e.message);break}say('Lost contact. Reconnecting…');await wait(1200);if(tries>1)mode='manual'}
+    catch(e){log(e.message);if(!want)break;const lost=mode==='car';if(!lost||performance.now()/1000-live.at>180){want=false;try{dev.gatt.disconnect()}catch{}release();lost?say('Car is off. Press Connect car next time.'):fail(e.message);break}say('Lost contact. Reconnecting…');await wait(1200);}
   }
 };
 
@@ -534,8 +538,8 @@ $('car').onclick=async()=>{
 let last=performance.now();
 setInterval(()=>{
   const now=performance.now(),dt=Math.min(.1,(now-last)/1000);last=now;let load=0;
-  if(running||mode==='car')load=mode==='car'?stepCar(dt):mode==='drive'?stepDrive(dt):stepManual(dt);else toward(0,3,dt);
-  if(ctx)send({rpm,load,on:running,lim:mode==='manual'&&revving&&limit>0});
+  if(running||mode==='car')load=mode==='car'?stepCar(dt):mode==='drive'?stepDrive(dt):stepManual(dt);else die(dt);
+  if(ctx)send({rpm,load,on:running||rpm>90,lim:mode==='manual'&&revving&&limit>0});
   const f=clamp(rpm/top_,0,1),lit=$('lit');lit.style.strokeDasharray=(f*LEN).toFixed(1)+' 2000';lit.style.visibility=f>.002?'':'hidden';lit.setAttribute('stroke',rpm>eng.red*.95?'#f0232e':'#fff');
   $('bar').textContent=T.turbo&&running?bar.toFixed(1)+' bar':'';
   $('drpm').textContent=Math.round(rpm/10)*10;
