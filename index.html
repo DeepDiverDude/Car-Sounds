@@ -226,7 +226,7 @@ function makeDSP(){
             this.n3+=(h2-this.n3)*vl;this.n4+=(this.n3-this.n4)*vl;
             this.wj+=(w-this.wj)*.0009;this.wp+=(2500+br*1900)*(.84+.16*q)*(1+.25*this.wj)/sr;if(this.wp>1)this.wp-=1;
             const wh=Math.sin(6.283185*this.wp)+.22*Math.sin(12.56637*this.wp);
-            this.air=(this.n4*.95+wh*t.whis*.16*(.35+.65*q))*a*this.ba*t.tlev*1.25;
+            this.air=(this.n4*.95+wh*t.whis*.16*(.35+.65*q))*a*this.ba*t.tlev*1.9;
           }
         }
         if(lope&&!cab)y*=la*this.cy;y*=this.gain;const side=(o[0]-o[1])*.035*loud*this.gain*(e.mix&&!cab?1:0);
@@ -284,7 +284,7 @@ async function initAudio(){
   // Engine: bass, compressor, volume, then a soft ceiling that leaves room for the valve. Valve: volume only
   const cap=ctx.createWaveShaper(),cv=new Float32Array(2049);for(let i=0;i<2049;i++){const x=i/1024-1,a=Math.abs(x)*2;cv[i]=Math.sign(x)*(a<.5?a:.5+.24*Math.tanh((a-.5)/.24))}cap.curve=cv;
   const half=ctx.createGain();half.gain.value=.5;
-  valve=ctx.createGain();valve.gain.value=0;valve.connect(ctx.destination);
+  valve=ctx.createGain();valve.gain.value=0;{const h2=ctx.createGain(),c2=ctx.createWaveShaper();h2.gain.value=.5;c2.curve=cv;valve.connect(h2).connect(c2).connect(ctx.destination)}
   shelf.connect(comp).connect(master).connect(half).connect(cap).connect(ctx.destination);
   let node;
   try{
@@ -303,11 +303,13 @@ async function initAudio(){
   else{const sp=ctx.createChannelSplitter(3),mg=ctx.createChannelMerger(2);node.connect(sp);sp.connect(mg,0,0);sp.connect(mg,1,1);mg.connect(shelf);sp.connect(valve,2)}
   await wake;
 }
+// Engine and valve share one volume curve, so their balance is the same at every setting. It flattens near the top to leave headroom
+const loud=()=>{const x=$('vol').value/100;return x<=.7?1.5*x*x:.735+(x-.7)*.72};
 function applySound(){
   if(!ctx)return;
   // After Stop, leave the volume up while the engine runs down
-  const g=master.gain,now=ctx.currentTime;g.cancelScheduledValues(now);g.setTargetAtTime($('vol').value**2/1e4*1.5,now,.05);if(!running)g.setTargetAtTime(0,now+1.1,.05);
-  valve.gain.setTargetAtTime(Math.min(.9,($('vol').value/100)**2*1.5),ctx.currentTime,.02);
+  const g=master.gain,now=ctx.currentTime;g.cancelScheduledValues(now);g.setTargetAtTime(loud()*.7,now,.05);if(!running)g.setTargetAtTime(0,now+1.1,.05);
+  valve.gain.setTargetAtTime(loud()*.95,ctx.currentTime,.02);
   shelf.gain.value=+$('bass').value;
   send({eng,open:$('open').value/100,pops:on('pops'),turbo:on('turbo'),flutter:on('flutter'),tlev:$('tlev').value/100,vtone:$('vtone').value/100,vlen:$('vlen').value/100,whis:$('whis').value/100,cabin:T.cabin,big:T.big,ctone:$('ctone').value/100,growl:$('growl').value/100});
 }
